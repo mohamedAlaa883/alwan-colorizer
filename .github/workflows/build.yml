@@ -1,0 +1,72 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Prepare the colour model
+        run: |
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx==1.17.0 onnxruntime==1.22.0 ipython scikit-image pillow numpy
+          git clone --depth 1 https://github.com/richzhang/colorization.git
+          python export_model.py
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Decode the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ALWAN_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ALWAN_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/alwan-release.p12"
+            echo "ALWAN_KEYSTORE=$RUNNER_TEMP/alwan-release.p12" >> "$GITHUB_ENV"
+            echo "ALWAN_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ALWAN_KEY_ALIAS=alwan" >> "$GITHUB_ENV"
+          else
+            echo "::warning::no signing key in secrets - the APK will be signed with the throwaway debug key"
+          fi
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.9"
+
+      - name: Build the APK
+        run: |
+          gradle :app:assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk Alwan.apk
+          ls -l Alwan.apk
+          sha256sum Alwan.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Alwan-apk
+          path: Alwan.apk
+
+      - name: Publish the download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Alwan.apk --clobber
+          else
+            gh release create "$TAG" Alwan.apk --title "Alwan $TAG" \
+              --notes "Download Alwan.apk and install it on the phone (Android 7 or newer)."
+          fi

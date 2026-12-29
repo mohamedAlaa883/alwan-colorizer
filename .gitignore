@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.onnx
+model_float32.onnx
+model_float16.onnx
+siggraph17.pth
+colorization/
+.idea/
+*.iml
